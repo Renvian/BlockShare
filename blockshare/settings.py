@@ -189,6 +189,8 @@ BLOCKCHAIN_OPERATOR_KEY = os.environ.get(
 BLOCKCHAIN_DEFAULT_ON = env_bool("BLOCKCHAIN_DEFAULT_ON", False)
 BLOCKCHAIN_EXPLORER_TX_URL = os.environ.get("BLOCKCHAIN_EXPLORER_TX_URL", "")
 WALLET_ENCRYPTION_KEY = os.environ.get("WALLET_ENCRYPTION_KEY", "")
+GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
 
 
 def _eth_amount(environ, name, default: Decimal) -> Decimal:

@@ -89,6 +89,21 @@ To run every component as its own host on a private Docker network (PostgreSQL, 
 docker compose up --build
 ```
 
+### Optional Google sign-in
+
+Google sign-in is disabled unless both `GOOGLE_OAUTH_CLIENT_ID` and
+`GOOGLE_OAUTH_CLIENT_SECRET` are set. In Google Cloud Console, configure an OAuth
+client with the app's callback URL as an authorized redirect URI:
+
+- Local: `http://127.0.0.1:8000/auth/google/callback/`
+- Deployed: `https://YOUR-DOMAIN/auth/google/callback/`
+
+For `docker compose`, copy `.env.example` to `.env`, set both Google values there,
+and start Compose again. For a local `python scripts/dev.py` run, set both values
+in your shell environment before starting the app. In Render, add both values in
+the service's environment settings; `render.yaml` declares them as manually
+provided secrets. The Google button only appears after both values are configured.
+
 To use real machines on a LAN, start a node on each one and add it from the Storage nodes page:
 
 ```bash

@@ -22,3 +22,7 @@ services:
         value: "25"
       - key: WEB_THREADS
         value: "8"
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false

@@ -1,6 +1,9 @@
 import json
+import logging
 import math
+import secrets
 import time
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -17,11 +20,19 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.cache import never_cache
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework.authtoken.models import Token
 from web3 import Web3
 
 from accounts.models import Profile, generate_nonce
+from accounts.google_oauth import (
+    GOOGLE_AUTHORIZATION_URL,
+    GoogleOAuthError,
+    exchange_code_for_identity,
+    find_or_create_google_user,
+    google_oauth_enabled,
+)
 from accounts.wallet import (
     build_metamask_challenge,
     ensure_wallet,
@@ -48,6 +59,7 @@ from storage_node.client import NodeClient, NodeError
 from .forms import NodeForm, RegisterForm, RenameForm, RestoreVersionForm, SettingsForm, ShareForm, UploadForm, UsernameForm
 
 NODE_COLORS = ["#1f5fbf", "#0e9384", "#b54708", "#6941c6", "#c11574", "#475467", "#027a48", "#9e77ed"]
+logger = logging.getLogger(__name__)
 
 
 def _coordinator_or_message(request):
@@ -66,6 +78,11 @@ def _is_ajax(request):
 
 class RateLimitedLoginView(auth_views.LoginView):
     """Only failed attempts count: per IP + username, and per IP so rotating usernames doesn't help."""
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["google_oauth_enabled"] = google_oauth_enabled()
+        return context
 
     def _idents(self):
         ip = ratelimit.client_ip(self.request)
@@ -100,7 +117,8 @@ def register(request):
         if wait:
             form = RegisterForm(initial={k: request.POST.get(k, "") for k in ("username", "email")})
             response = render(request, "registration/register.html", {
-                "form": form, "rate_limit_message": ratelimit.too_many_attempts(wait)}, status=429)
+                "form": form, "rate_limit_message": ratelimit.too_many_attempts(wait),
+                "google_oauth_enabled": google_oauth_enabled()}, status=429)
             response["Retry-After"] = str(wait)
             return response
     form = RegisterForm(request.POST or None)
@@ -110,7 +128,75 @@ def register(request):
         login(request, user)
         messages.success(request, f"Welcome {user.username}! Your wallet address is {profile.eth_address}.")
         return redirect("dashboard")
-    return render(request, "registration/register.html", {"form": form})
+    return render(request, "registration/register.html", {
+        "form": form, "google_oauth_enabled": google_oauth_enabled()
+    })
+
+
+@require_GET
+def google_login(request):
+    if not google_oauth_enabled():
+        messages.error(request, "Google sign-in is not configured.")
+        return redirect("login")
+
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    next_url = request.GET.get("next", "")
+    if not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_url = ""
+    request.session["google_oauth"] = {"state": state, "nonce": nonce, "next": next_url}
+    params = {
+        "client_id": settings.GOOGLE_OAUTH_CLIENT_ID,
+        "redirect_uri": request.build_absolute_uri(reverse("google_callback")),
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "nonce": nonce,
+    }
+    return redirect(f"{GOOGLE_AUTHORIZATION_URL}?{urlencode(params)}")
+
+
+@require_GET
+def google_callback(request):
+    oauth_state = request.session.pop("google_oauth", None)
+    state = request.GET.get("state", "")
+    if (
+        not google_oauth_enabled()
+        or not oauth_state
+        or not state
+        or not secrets.compare_digest(oauth_state["state"], state)
+    ):
+        messages.error(request, "Google sign-in could not be verified. Please try again.")
+        return redirect("login")
+    if request.GET.get("error") or not request.GET.get("code"):
+        messages.error(request, "Google sign-in was cancelled or failed. Please try again.")
+        return redirect("login")
+
+    redirect_uri = request.build_absolute_uri(reverse("google_callback"))
+    try:
+        identity = exchange_code_for_identity(
+            request.GET["code"], redirect_uri, oauth_state["nonce"]
+        )
+        user, profile, created = find_or_create_google_user(
+            identity["email"], identity.get("name", "")
+        )
+    except GoogleOAuthError as exc:
+        messages.error(request, str(exc))
+        return redirect("login")
+    except IntegrityError:
+        logger.exception("Could not provision a BlockShare account for Google sign-in")
+        messages.error(request, "Your account could not be created. Please try again.")
+        return redirect("login")
+
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    if created:
+        messages.success(
+            request,
+            f"Welcome {user.username}! Your wallet address is {profile.eth_address}.",
+        )
+    return redirect(oauth_state["next"] or "dashboard")
 
 
 

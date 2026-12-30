@@ -20,6 +20,9 @@
       <h1>Create an account</h1>
       <p class="muted">An Ethereum wallet is generated for you. In blockchain mode it signs your sharing and ownership changes.</p>
       {% if rate_limit_message %}<ul class="messages"><li class="error">{{ rate_limit_message }}</li></ul>{% endif %}
+      {% if google_oauth_enabled %}
+      <a class="btn block" style="justify-content:center;margin-top:20px" href="{% url 'google_login' %}">Continue with Google</a>
+      {% endif %}
       <form method="post" style="margin-top:20px">{% csrf_token %}
         {% for field in form %}
         <div class="field">
